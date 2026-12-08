@@ -281,7 +281,7 @@ bool ImGuiSdlInput::wantUpdateGamepadsList_ = false;
 ///////////////////////////////////////////////////////////
 
 #ifdef __EMSCRIPTEN__
-EM_JS(void, emscriptenOpenURL, (char const *url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank'); });
+EM_JS(void, emscriptenOpenURL, (char const *url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank', 'noopener'); });
 #endif
 
 void ImGuiSdlInput::init(SDL_Window *window)

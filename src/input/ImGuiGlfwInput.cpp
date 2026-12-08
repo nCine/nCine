@@ -332,7 +332,7 @@ namespace {
 				io.AddMouseSourceEvent(getMouseSourceFromMessageExtraInfo());
 				break;
 		}
-		return ::CallWindowProc(prevWndProc, hWnd, msg, wParam, lParam);
+		return ::CallWindowProcW(prevWndProc, hWnd, msg, wParam, lParam);
 	}
 #endif
 
@@ -360,7 +360,7 @@ bool ImGuiGlfwInput::installedCallbacks_ = false;
 	#if EMSCRIPTEN_USE_PORT_CONTRIB_GLFW3 >= 34020240817
 void emscriptenOpenURL(const char *url) { if (url) emscripten::glfw3::OpenURL(url); }
 	#else
-EM_JS(void, emscriptenOpenURL, (const char *url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank'); });
+EM_JS(void, emscriptenOpenURL, (const char *url), { url = url ? UTF8ToString(url) : null; if (url) window.open(url, '_blank', 'noopener'); });
 	#endif
 #endif
 
@@ -437,9 +437,12 @@ void ImGuiGlfwInput::init(GLFWwindow *window, bool withCallbacks)
 
 	// Windows: register a WndProc hook so we can intercept some messages.
 #ifdef _WIN32
-	prevWndProc = (WNDPROC)::GetWindowLongPtr((HWND)mainViewport->PlatformHandleRaw, GWLP_WNDPROC);
-	IM_ASSERT(prevWndProc != nullptr);
-	::SetWindowLongPtr((HWND)mainViewport->PlatformHandleRaw, GWLP_WNDPROC, (LONG_PTR)ImGui_ImplGlfw_WndProc);
+	if (HWND hwnd = (HWND)mainViewport->PlatformHandleRaw)
+	{
+		prevWndProc = (WNDPROC)::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+		IM_ASSERT(prevWndProc != nullptr);
+		::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)ImGui_ImplGlfw_WndProc);
+	}
 #endif
 
 	// Emscripten: the same application can run on various platforms, so we detect the Apple platform at runtime
@@ -479,8 +482,11 @@ void ImGuiGlfwInput::shutdown()
 	// Windows: restore our WndProc hook
 #ifdef _WIN32
 	ImGuiViewport *mainViewport = ImGui::GetMainViewport();
-	::SetWindowLongPtr((HWND)mainViewport->PlatformHandleRaw, GWLP_WNDPROC, (LONG_PTR)prevWndProc);
-	prevWndProc = nullptr;
+	if (HWND hwnd = (HWND)mainViewport->PlatformHandleRaw)
+	{
+		::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)prevWndProc);
+		prevWndProc = nullptr;
+	}
 #endif
 
 	io.BackendPlatformName = nullptr;
