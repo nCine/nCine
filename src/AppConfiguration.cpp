@@ -271,6 +271,10 @@ void AppConfiguration::applyDefaults()
 	// High DPI scaling is always enabled starting with Qt6 and cannot be disabled anymore
 	window.scaling = true;
 #endif
+#if defined(__EMSCRIPTEN__)
+	// The canvas follows the browser window size by default
+	window.resizable = true;
+#endif
 	window.title = "nCine";
 	window.iconFilename = "icons/icon48.png";
 

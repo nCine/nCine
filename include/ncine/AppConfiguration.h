@@ -45,6 +45,7 @@ class DLL_PUBLIC AppConfiguration
 		/// Enables fullscreen mode for the application window
 		bool fullscreen = false;
 		/// Allows the window to be resized by the user
+		/*! \note On Emscripten the canvas follows the browser window size when `true`, otherwise it keeps the specified resolution. */
 		bool resizable = false;
 		/// Enables automatic window size scaling according to the display factor
 		bool scaling = true;

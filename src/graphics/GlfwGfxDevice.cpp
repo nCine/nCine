@@ -141,6 +141,13 @@ void GlfwGfxDevice::setResizable(bool resizable)
 {
 	glfwSetWindowAttrib(windowHandle_, GLFW_RESIZABLE, resizable ? GLFW_TRUE : GLFW_FALSE);
 	isResizable_ = resizable;
+
+#ifdef EMSCRIPTEN_USE_PORT_CONTRIB_GLFW3
+	if (resizable)
+		emscripten_glfw_make_canvas_resizable(windowHandle_, "window", nullptr);
+	else
+		emscripten_glfw_unmake_canvas_resizable(windowHandle_);
+#endif
 }
 
 int GlfwGfxDevice::windowPositionX() const
@@ -394,12 +401,19 @@ void GlfwGfxDevice::initDevice(const WindowMode &windowMode)
 	glfwWindowHint(GLFW_POSITION_Y, windowPosY);
 #endif
 
+#ifdef EMSCRIPTEN_USE_PORT_CONTRIB_GLFW3
+	// A fixed size canvas renders at exactly the specified resolution
+	if (isResizable_ == false)
+		glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_FALSE);
+#endif
+
 	windowHandle_ = glfwCreateWindow(width_, height_, "", monitor, nullptr);
 	FATAL_ASSERT_MSG(windowHandle_, "glfwCreateWindow() failed");
 
 #ifdef EMSCRIPTEN_USE_PORT_CONTRIB_GLFW3
 	// Without this, the canvas backing store never tracks the browser window's size
-	emscripten_glfw_make_canvas_resizable(windowHandle_, "window", nullptr);
+	if (isResizable_)
+		emscripten_glfw_make_canvas_resizable(windowHandle_, "window", nullptr);
 #endif
 
 #if GLFW_VERSION_COMBINED < 3400

@@ -5,12 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no"/>
     <title>@EMSCRIPTEN_PAGE_TITLE@</title>
     <style>
-        body { margin: 0; background-color: black }
+        html, body { width: 100%; height: 100% }
+        body { margin: 0; background-color: black; display: flex; overflow: hidden }
         .emscripten {
-            position: absolute;
-            top: 0px;
-            left: 0px;
-            margin: 0px;
+            flex: none;
+            margin: auto;
             border: 0;
             width: 100%;
             height: 100%;

@@ -229,6 +229,11 @@ class DLL_PUBLIC IGfxDevice
 	mutable VideoMode currentVideoMode_;
 
 #ifdef __EMSCRIPTEN__
+	/// Width of a fixed size canvas, or zero if it follows the browser size
+	int canvasWidth_;
+	/// Height of a fixed size canvas, or zero if it follows the browser size
+	int canvasHeight_;
+
 	/// Number of remaining frames for the per-frame refresh of monitor structures
 	int monitorsRefreshCountdown_;
 #endif
@@ -273,6 +278,9 @@ class DLL_PUBLIC IGfxDevice
 	inline virtual void updateMonitors() {}
 
 #ifdef __EMSCRIPTEN__
+	/// Keeps the canvas CSS size in sync with the resizable flag and the resolution
+	void updateCanvasSize();
+
 	/// Updates the monitor structures and setup the per-frame refresh
 	void scheduleMonitorsRefresh();
 #endif
