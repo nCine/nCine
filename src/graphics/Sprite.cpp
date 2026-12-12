@@ -1,3 +1,4 @@
+#include <cmath> // for roundf()
 #include "Sprite.h"
 #include "Texture.h"
 #include "RenderCommand.h"
@@ -110,11 +111,11 @@ void Sprite::textureHasChanged(Texture *newTexture)
 		if (texture_ && texture_ != newTexture)
 		{
 			// Trying to keep the old texture rectangle aspect ratio
-			Recti texRect = texRect_;
-			texRect.x = (texRect.x / float(texture_->width())) * float(newTexture->width());
-			texRect.y = (texRect.y / float(texture_->height())) * float(newTexture->width());
-			texRect.w = (texRect.w / float(texture_->width())) * float(newTexture->width());
-			texRect.h = (texRect.h / float(texture_->height())) * float(newTexture->width());
+			Recti texRect = unflippedTexRect();
+			texRect.x = static_cast<int>(roundf((texRect.x / static_cast<float>(texture_->width())) * static_cast<float>(newTexture->width())));
+			texRect.y = static_cast<int>(roundf((texRect.y / static_cast<float>(texture_->height())) * static_cast<float>(newTexture->height())));
+			texRect.w = static_cast<int>(roundf((texRect.w / static_cast<float>(texture_->width())) * static_cast<float>(newTexture->width())));
+			texRect.h = static_cast<int>(roundf((texRect.h / static_cast<float>(texture_->height())) * static_cast<float>(newTexture->height())));
 			setTexRect(texRect); // it also sets width_ and height_
 		}
 		else

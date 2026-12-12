@@ -1,3 +1,4 @@
+#include <cmath> // for roundf()
 #include <cstring> // for memcpy()
 #include "MeshSprite.h"
 #include "Texture.h"
@@ -85,6 +86,8 @@ void MeshSprite::copyVertices(const MeshSprite &meshSprite)
 	width_ = meshSprite.width_;
 	height_ = meshSprite.height_;
 	texRect_ = meshSprite.texRect_;
+	flippedX_ = meshSprite.flippedX_;
+	flippedY_ = meshSprite.flippedY_;
 
 	dirtyBits_.set(DirtyBitPositions::SizeBit);
 	dirtyBits_.set(DirtyBitPositions::AabbBit);
@@ -108,13 +111,13 @@ void MeshSprite::setVertices(unsigned int numVertices, unsigned int bytesPerVert
 void MeshSprite::setVertices(unsigned int numVertices, const Vertex *vertices)
 {
 	ASSERT(texture_ != nullptr);
-	copyVertices(numVertices, sizeof(Vertex), reinterpret_cast<const void *>(vertices));
+	setVertices(numVertices, sizeof(Vertex), reinterpret_cast<const void *>(vertices));
 }
 
 void MeshSprite::setVertices(unsigned int numVertices, const VertexNoTexture *vertices)
 {
 	ASSERT(texture_ == nullptr);
-	copyVertices(numVertices, sizeof(VertexNoTexture), reinterpret_cast<const void *>(vertices));
+	setVertices(numVertices, sizeof(VertexNoTexture), reinterpret_cast<const void *>(vertices));
 }
 
 void MeshSprite::setVertices(const MeshSprite &meshSprite)
@@ -162,7 +165,13 @@ void MeshSprite::createVerticesFromTexels(unsigned int numVertices, const Vector
 	bytesPerVertex_ = texture_ ? sizeof(Vertex) : sizeof(VertexNoTexture);
 	Vector2f min(0.0f, 0.0f);
 
-	if (cutMode == TextureCutMode::CROP)
+	// The extents of the (possibly flipped) texture rectangle are not signed
+	const float rectWidth = static_cast<float>(texRect_.w < 0 ? -texRect_.w : texRect_.w);
+	const float rectHeight = static_cast<float>(texRect_.h < 0 ? -texRect_.h : texRect_.h);
+	const bool hasRect = (rectWidth > 0.0f && rectHeight > 0.0f);
+
+	// Without a texture rectangle there is nothing to resize to, so the points bounding box is used
+	if (cutMode == TextureCutMode::CROP || hasRect == false)
 	{
 		min = points[0];
 		Vector2f max(min);
@@ -182,11 +191,20 @@ void MeshSprite::createVerticesFromTexels(unsigned int numVertices, const Vector
 		width_ = max.x - min.x;
 		height_ = max.y - min.y;
 	}
-	else if (texRect_.w > 0 && texRect_.h > 0)
+	else
 	{
-		width_ = static_cast<float>(texRect_.w);
-		height_ = static_cast<float>(texRect_.h);
+		width_ = rectWidth;
+		height_ = rectHeight;
 	}
+
+	// Degenerate bounding box, like a single point or collinear points on an axis
+	if (width_ <= 0.0f)
+		width_ = 1.0f;
+	if (height_ <= 0.0f)
+		height_ = 1.0f;
+
+	const float uvWidth = hasRect ? rectWidth : width_;
+	const float uvHeight = hasRect ? rectHeight : height_;
 
 	const float halfWidth = width_ * 0.5f;
 	const float halfHeight = height_ * 0.5f;
@@ -198,8 +216,9 @@ void MeshSprite::createVerticesFromTexels(unsigned int numVertices, const Vector
 			Vertex &v = reinterpret_cast<Vertex &>(vertices_[i * VertexFloats]);
 			v.x = (points[i].x - min.x - halfWidth) / width_; // from -0.5 to 0.5
 			v.y = (points[i].y - min.y - halfHeight) / height_; // from -0.5 to 0.5
-			v.u = points[i].x / (texRect_.w - texRect_.x);
-			v.v = (texRect_.h - points[i].y) / (texRect_.h - texRect_.y); // flipped
+			// Points are expressed in texels relative to the texture rectangle origin
+			v.u = points[i].x / uvWidth;
+			v.v = (uvHeight - points[i].y) / uvHeight; // flipped
 		}
 		else
 		{
@@ -271,6 +290,15 @@ unsigned short *MeshSprite::emplaceIndices(unsigned int numIndices)
 	return indices_.data();
 }
 
+bool MeshSprite::draw(RenderQueue &renderQueue)
+{
+	// Early-out if there are no vertices, as the indices could still be referencing them
+	if (numVertices_ == 0)
+		return false;
+
+	return DrawableNode::draw(renderQueue);
+}
+
 ///////////////////////////////////////////////////////////
 // PROTECTED FUNCTIONS
 ///////////////////////////////////////////////////////////
@@ -280,8 +308,8 @@ MeshSprite::MeshSprite(const MeshSprite &other)
 {
 	init();
 	setTexRect(other.texRect_);
-	copyVertices(other.numVertices_, other.bytesPerVertex_, other.vertices_.data());
-	copyIndices(other.numIndices_, other.indices_.data());
+	copyVertices(other.numVertices_, other.bytesPerVertex_, other.vertexDataPointer_);
+	copyIndices(other.numIndices_, other.indexDataPointer_);
 }
 
 ///////////////////////////////////////////////////////////
@@ -329,6 +357,17 @@ void MeshSprite::textureHasChanged(Texture *newTexture)
 {
 	if (renderCommand_->material().shaderProgramType() != Material::ShaderProgramType::CUSTOM)
 	{
+		// Switching between a texture and no texture changes the vertex format: the current vertices are discarded
+		if ((texture_ != nullptr) != (newTexture != nullptr))
+		{
+			vertices_.clear();
+			vertexDataPointer_ = nullptr;
+			numVertices_ = 0;
+			bytesPerVertex_ = (newTexture != nullptr) ? sizeof(Vertex) : sizeof(VertexNoTexture);
+			renderCommand_->geometry().setNumVertices(0);
+			renderCommand_->geometry().setHostVertexPointer(nullptr);
+		}
+
 		const Material::ShaderProgramType shaderProgramType = [](Texture *texture)
 		{
 			if (texture)
@@ -346,16 +385,16 @@ void MeshSprite::textureHasChanged(Texture *newTexture)
 
 	if (texture_ && newTexture && texture_ != newTexture)
 	{
-		Recti texRect = texRect_;
-		texRect.x = (texRect.x / float(texture_->width())) * float(newTexture->width());
-		texRect.y = (texRect.y / float(texture_->height())) * float(newTexture->width());
-		texRect.w = (texRect.w / float(texture_->width())) * float(newTexture->width());
-		texRect.h = (texRect.h / float(texture_->height())) * float(newTexture->width());
+		Recti texRect = unflippedTexRect();
+		texRect.x = static_cast<int>(roundf((texRect.x / static_cast<float>(texture_->width())) * static_cast<float>(newTexture->width())));
+		texRect.y = static_cast<int>(roundf((texRect.y / static_cast<float>(texture_->height())) * static_cast<float>(newTexture->height())));
+		texRect.w = static_cast<int>(roundf((texRect.w / static_cast<float>(texture_->width())) * static_cast<float>(newTexture->width())));
+		texRect.h = static_cast<int>(roundf((texRect.h / static_cast<float>(texture_->height())) * static_cast<float>(newTexture->height())));
 		setTexRect(texRect); // it also sets width_ and height_
 	}
-	else if (texture_ == nullptr && newTexture)
+	else if (newTexture != nullptr)
 	{
-		// Assigning a texture when there wasn't any
+		// Assigning a texture where there wasn't any or reassigning the same texture (that might have changed size)
 		setTexRect(Recti(0, 0, newTexture->width(), newTexture->height()));
 	}
 }

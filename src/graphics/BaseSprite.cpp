@@ -1,9 +1,36 @@
+#include <cmath> // for roundf() and isfinite()
 #include "BaseSprite.h"
 #include "Texture.h"
 #include "RenderCommand.h"
 #include "tracy.h"
 
 namespace ncine {
+
+namespace {
+
+/// Rounds a value to the nearest integer and clamps it to the range of an unsigned 16-bit integer
+uint32_t packUint16(float value)
+{
+	// The negated comparison also catches NaN
+	if ((value > 0.0f) == false)
+		return 0;
+	if (value >= 65535.0f)
+		return 0xffff;
+	return static_cast<uint32_t>(roundf(value));
+}
+
+/// Converts a value to a 16-bit unsigned normalized integer, keeping only the lowest 16 bits
+uint32_t packUnorm16(float value)
+{
+	if (std::isfinite(value) == false)
+		return 0;
+
+	// Converting through a signed integer is well defined for negative values too
+	const int64_t fixedPoint = static_cast<int64_t>(value * 65535.0f + 0.5f);
+	return static_cast<uint32_t>(fixedPoint) & 0xffff;
+}
+
+}
 
 ///////////////////////////////////////////////////////////
 // CONSTRUCTORS and DESTRUCTOR
@@ -25,6 +52,7 @@ BaseSprite::BaseSprite(SceneNode *parent, Texture *texture, const Vector2f &posi
 // PUBLIC FUNCTIONS
 ///////////////////////////////////////////////////////////
 
+/*! \note The size is uploaded to the shader as two 16-bit unsigned integers. */
 void BaseSprite::setSize(float width, float height)
 {
 	width_ = width;
@@ -54,7 +82,20 @@ void BaseSprite::resetTexture()
 void BaseSprite::setTexRect(const Recti &rect)
 {
 	texRect_ = rect;
-	setSize(static_cast<float>(rect.w), static_cast<float>(rect.h));
+
+	// A rectangle with negative extents is normalized, so that the flipping always depends only on the flipped flags
+	if (texRect_.w < 0)
+	{
+		texRect_.x += texRect_.w;
+		texRect_.w *= -1;
+	}
+	if (texRect_.h < 0)
+	{
+		texRect_.y += texRect_.h;
+		texRect_.h *= -1;
+	}
+
+	setSize(static_cast<float>(texRect_.w), static_cast<float>(texRect_.h));
 
 	if (flippedX_)
 	{
@@ -105,6 +146,25 @@ BaseSprite::BaseSprite(const BaseSprite &other)
 {
 }
 
+Recti BaseSprite::unflippedTexRect() const
+{
+	Recti rect = texRect_;
+
+	if (flippedX_)
+	{
+		rect.x += rect.w;
+		rect.w *= -1;
+	}
+
+	if (flippedY_)
+	{
+		rect.y += rect.h;
+		rect.h *= -1;
+	}
+
+	return rect;
+}
+
 ///////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 ///////////////////////////////////////////////////////////
@@ -132,7 +192,7 @@ void BaseSprite::updateRenderCommand()
 
 	if (dirtyBits_.test(DirtyBitPositions::ColorUploadBit))
 	{
-		GLUniformCache *colorUniform = instanceBlock_->uniform(Material::ColorUniformName);
+		GLUniformCache *colorUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::ColorUniformName) : nullptr;
 		if (colorUniform)
 		{
 			const bool setAsUint = colorUniform->setUintValue(absColor_.abgr());
@@ -142,10 +202,10 @@ void BaseSprite::updateRenderCommand()
 	}
 	if (dirtyBits_.test(DirtyBitPositions::SizeBit))
 	{
-		GLUniformCache *spriteSizeUniform = instanceBlock_->uniform(Material::SpriteSizeUniformName);
+		GLUniformCache *spriteSizeUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::SpriteSizeUniformName) : nullptr;
 		if (spriteSizeUniform)
 		{
-			const uint32_t packedSize = (uint32_t(width_) & 0xFFFFu) | ((uint32_t(height_) & 0xFFFFu) << 16);
+			const uint32_t packedSize = packUint16(width_) | (packUint16(height_) << 16);
 			const bool setAsUint = spriteSizeUniform->setUintValue(packedSize);
 
 			if (setAsUint == false)
@@ -161,8 +221,8 @@ void BaseSprite::updateRenderCommand()
 			renderCommand_->material().setTexture(*texture_);
 
 			bool setAsUint = false;
-			GLUniformCache *uvEndpointsUUniform = instanceBlock_->uniform(Material::UvEndpointsUUniformName);
-			GLUniformCache *uvEndpointsVUniform = instanceBlock_->uniform(Material::UvEndpointsVUniformName);
+			GLUniformCache *uvEndpointsUUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::UvEndpointsUUniformName) : nullptr;
+			GLUniformCache *uvEndpointsVUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::UvEndpointsVUniformName) : nullptr;
 			if (uvEndpointsUUniform && uvEndpointsVUniform)
 			{
 				const Vector2i texSize = texture_->size();
@@ -171,14 +231,8 @@ void BaseSprite::updateRenderCommand()
 				const float v0 = texRect_.y / float(texSize.y);
 				const float v1 = (texRect_.y + texRect_.h) / float(texSize.y);
 
-				const uint16_t packedU0 = uint16_t(u0 * 65535.0f + 0.5f);
-				const uint16_t packedU1 = uint16_t(u1 * 65535.0f + 0.5f);
-
-				const uint16_t packedV0 = uint16_t(v0 * 65535.0f + 0.5f);
-				const uint16_t packedV1 = uint16_t(v1 * 65535.0f + 0.5f);
-
-				const uint32_t uvEndpointsU = packedU0 | (uint32_t(packedU1) << 16);
-				const uint32_t uvEndpointsV = packedV0 | (uint32_t(packedV1) << 16);
+				const uint32_t uvEndpointsU = packUnorm16(u0) | (packUnorm16(u1) << 16);
+				const uint32_t uvEndpointsV = packUnorm16(v0) | (packUnorm16(v1) << 16);
 
 				setAsUint = uvEndpointsUUniform->setUintValue(uvEndpointsU);
 				setAsUint &= uvEndpointsVUniform->setUintValue(uvEndpointsV);
@@ -186,7 +240,7 @@ void BaseSprite::updateRenderCommand()
 
 			if (setAsUint == false)
 			{
-				GLUniformCache *texRectUniform = instanceBlock_->uniform(Material::TexRectUniformName);
+				GLUniformCache *texRectUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::TexRectUniformName) : nullptr;
 				if (texRectUniform)
 				{
 					const Vector2i texSize = texture_->size();

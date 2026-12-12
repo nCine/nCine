@@ -123,6 +123,9 @@ class DLL_PUBLIC MeshSprite : public BaseSprite
 	/// Returns the internal indices data, cleared and set to the required size
 	unsigned short *emplaceIndices(unsigned int numIndices);
 
+	/// Adds the render command to the queue, if there are vertices to draw
+	bool draw(RenderQueue &renderQueue) override;
+
 	inline static ObjectType sType() { return ObjectType::MESH_SPRITE; }
 
   protected:

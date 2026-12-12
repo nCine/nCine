@@ -66,6 +66,9 @@ class DLL_PUBLIC BaseSprite : public DrawableNode
 	/// Protected copy constructor used to clone objects
 	BaseSprite(const BaseSprite &other);
 
+	/// Returns the texture source rectangle without flipping, as expected by `setTexRect()`
+	Recti unflippedTexRect() const;
+
 	/// Performs the required tasks upon a change to the shader
 	void shaderHasChanged() override;
 

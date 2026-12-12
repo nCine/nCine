@@ -221,7 +221,9 @@ Vector2f TextNode::calculateBoundaries(const Font &font, bool withKerning, unsig
 		else
 		{
 			unsigned int codepoint = nctl::Utf8::InvalidUnicode;
-			const int codePointLength = string.utf8ToCodePoint(i, codepoint);
+			int codePointLength = string.utf8ToCodePoint(i, codepoint);
+			if (codePointLength < 1)
+				codePointLength = 1; // always advance, even on embedded null characters
 			const FontGlyph *glyph = (codepoint != nctl::Utf8::InvalidUnicode) ? font.glyph(codepoint) : nullptr;
 			if (glyph)
 			{
@@ -309,7 +311,9 @@ bool TextNode::draw(RenderQueue &renderQueue)
 			else
 			{
 				unsigned int codepoint = nctl::Utf8::InvalidUnicode;
-				const int codePointLength = string_.utf8ToCodePoint(i, codepoint);
+				int codePointLength = string_.utf8ToCodePoint(i, codepoint);
+				if (codePointLength < 1)
+					codePointLength = 1; // always advance, even on embedded null characters
 				const FontGlyph *glyph = (codepoint != nctl::Utf8::InvalidUnicode) ? font_->glyph(codepoint) : nullptr;
 				if (glyph)
 				{
@@ -359,7 +363,7 @@ TextNode::TextNode(const TextNode &other)
       withKerning_(other.withKerning_), font_(other.font_),
       interleavedVertices_(string_.capacity() * 4 + (string_.capacity() - 1) * 2),
       xAdvance_(0.0f), yAdvance_(0.0f), lineLengths_(4), alignment_(other.alignment_),
-      lineHeight_(font_ ? font_->lineHeight() : 0.0f), instanceBlock_(nullptr)
+      lineHeight_(other.lineHeight_), tabSize_(other.tabSize_), instanceBlock_(nullptr)
 {
 	init();
 	setBlendingEnabled(other.isBlendingEnabled());
@@ -417,10 +421,18 @@ void TextNode::calculateBoundaries() const
 				yAdvance_ += lineHeight_;
 				i++; // manual increment as newline character is not decoded
 			}
+			else if (string_[i] == '\t')
+			{
+				const FontGlyph *glyph = font_->glyph(SpaceCodePoint);
+				xAdvance_ += glyph->xAdvance() * tabSize_;
+				i++; // manual increment as tabular character is not decoded
+			}
 			else
 			{
 				unsigned int codepoint = nctl::Utf8::InvalidUnicode;
-				const int codePointLength = string_.utf8ToCodePoint(i, codepoint);
+				int codePointLength = string_.utf8ToCodePoint(i, codepoint);
+				if (codePointLength < 1)
+					codePointLength = 1; // always advance, even on embedded null characters
 				const FontGlyph *glyph = (codepoint != nctl::Utf8::InvalidUnicode) ? font_->glyph(codepoint) : nullptr;
 				if (glyph)
 				{
@@ -497,10 +509,13 @@ void TextNode::processGlyph(const FontGlyph *glyph, Degenerate degen)
 	const Vector2i texSize = font_ && font_->texture() ? font_->texture()->size() : Vector2i::Zero;
 	const Recti texRect = glyph->texRect();
 
-	const float leftCoord = float(texRect.x) / float(texSize.x);
-	const float rightCoord = float(texRect.x + texRect.w) / float(texSize.x);
-	const float bottomCoord = float(texRect.y + texRect.h) / float(texSize.y);
-	const float topCoord = float(texRect.y) / float(texSize.y);
+	// A font without a texture has no coordinates to compute
+	const float invTexWidth = (texSize.x > 0) ? 1.0f / static_cast<float>(texSize.x) : 0.0f;
+	const float invTexHeight = (texSize.y > 0) ? 1.0f / static_cast<float>(texSize.y) : 0.0f;
+	const float leftCoord = static_cast<float>(texRect.x) * invTexWidth;
+	const float rightCoord = static_cast<float>(texRect.x + texRect.w) * invTexWidth;
+	const float bottomCoord = static_cast<float>(texRect.y + texRect.h) * invTexHeight;
+	const float topCoord = static_cast<float>(texRect.y) * invTexHeight;
 
 	if (degen == Degenerate::START || degen == Degenerate::START_END)
 		interleavedVertices_.pushBack(Vertex(leftPos, bottomPos, leftCoord, bottomCoord));
@@ -537,7 +552,7 @@ void TextNode::updateRenderCommand()
 
 	if (dirtyBits_.test(DirtyBitPositions::ColorUploadBit))
 	{
-		GLUniformCache *colorUniform = instanceBlock_->uniform(Material::ColorUniformName);
+		GLUniformCache *colorUniform = (instanceBlock_ != nullptr) ? instanceBlock_->uniform(Material::ColorUniformName) : nullptr;
 		if (colorUniform)
 		{
 			const bool setAsUint = colorUniform->setUintValue(absColor_.abgr());

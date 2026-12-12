@@ -83,9 +83,19 @@ SceneNode &SceneNode::operator=(SceneNode &&other)
 	{
 		Object::operator=(nctl::move(other));
 
+		// The current children are detached, or they would be left with a dangling pointer to this node
+		removeAllChildrenNodes();
+
+		// The current parent is kept if the other node has none, unless the other node
+		// is an ancestor of this one, as taking its children would then create a cycle
+		bool keepParent = (other.parent_ == nullptr);
+		for (const SceneNode *node = parent_; keepParent && node != nullptr; node = node->parent_)
+			keepParent = (node != &other);
+		if (keepParent == false)
+			setParent(nullptr);
+
 		updateEnabled_ = other.updateEnabled_;
 		drawEnabled_ = other.drawEnabled_;
-		parent_ = other.parent_;
 		children_ = nctl::move(other.children_);
 		visitOrderState_ = other.visitOrderState_;
 		position_ = other.position_;
@@ -98,7 +108,18 @@ SceneNode &SceneNode::operator=(SceneNode &&other)
 		dirtyBits_ = other.dirtyBits_;
 		lastFrameUpdated_ = other.lastFrameUpdated_;
 
-		swapChildPointer(this, &other);
+		if (keepParent)
+		{
+			// World transformation and color need to be recalculated relative to the kept parent
+			dirtyBits_.set(DirtyBitPositions::TransformationBit);
+			dirtyBits_.set(DirtyBitPositions::ColorBit);
+			dirtyBits_.set(DirtyBitPositions::AabbBit);
+		}
+		else
+		{
+			parent_ = other.parent_;
+			swapChildPointer(this, &other);
+		}
 		for (SceneNode *child : children_)
 			child->parent_ = this;
 	}
